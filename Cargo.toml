@@ -1,0 +1,72 @@
+#./Cargo.toml
+[package]
+name = "blinky"
+version = "0.1.0"
+edition = "2024"
+
+#.Wahl des Prozessortyps auf dem Pico 2
+[features]
+default = ["rp235xa"]
+rp235xa = ["embassy-rp/rp235xa"]
+rp235xb = ["embassy-rp/rp235xb"]
+
+
+[dependencies]
+#.Abhängigkeit für die Textausgabe über die Debug-Probe
+defmt = "1.0.1"
+defmt-rtt = "1.0.0"
+
+#.Modul für das Ausführen mehrerer Prozesse
+embassy-executor = { version = "0.10.0", features = [
+] }
+
+#.Abbildung der Hardware vom Pico 2
+embassy-rp = { version = "0.10.0", features = [
+    "critical-section-impl",
+    "executor-thread",
+    "time-driver",
+] }
+
+embassy-time = { version = "0.5.1", features = [
+    "defmt",
+    "defmt-timestamp-uptime",
+] }
+
+embassy-futures = { version = "0.1.2", features = [
+    "defmt",]}
+
+embassy-sync = { version = "0.8.0", features = [
+    "defmt",
+] }
+
+
+#.Ausgabe von Absturzmeldungen über die Debug-Probe
+panic-probe = { version = "1.0.0", features = [
+    "print-defmt",
+] }
+
+#.Der verwendete Prozessorkern
+cortex-m = { version = "0.7.6", features = [
+] }
+cortex-m-rt = "0.7.0"
+
+static_cell = "2.1"
+
+
+#.Die folgenden Zeilen verhindern die Fehlermeldung 'can't find crate for `test`'
+[lib]
+test = false
+bench = false
+doctest = false
+
+[[bin]]
+name = "task"
+test = false
+doctest = false
+bench = false
+
+[[bin]]
+name = "main"
+test = false
+doctest = false
+bench = false
