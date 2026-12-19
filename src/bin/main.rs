@@ -17,9 +17,9 @@ use static_cell::StaticCell;
 use panic_probe as _;
 
 //.import from bin
-use blinky::I2cBus;
-use blinky::bme280::Bme280;
-use blinky::light::{Button, BUTTON_CHANNEL, run_button, run_light};
+use pico::I2cBus;
+use pico::bme280::Bme280;
+use pico::light::{Button, BUTTON_CHANNEL, run_button, run_light};
 
 bind_interrupts!(struct Irqs {
     I2C0_IRQ        => i2c::InterruptHandler<I2C0>;
@@ -76,11 +76,27 @@ async fn main(spawner: Spawner) {
     let i2c_bus_direct = i2c::I2c::new_async(
         p.I2C0, p.PIN_5, p.PIN_4,
         Irqs, i2c::Config::default(),
-        );  
-    let i2c_bus = I2C_BUS.init(Mutex::new(i2c_bus_direct));
+        );
+
+    // let i2c_bus = I2C_BUS.init(Mutex::new(i2c_bus_direct));
+    // // ---- Sensor-Task ----
+    // spawner.spawn(run_sensor(i2c_bus, 0x76_u8, SENSOR_CHANNEL.sender()).unwrap());
     
+    // =========================================
+    // &'static mut → &'static (koerziert, danach Copy)
+    let i2c_bus: &'static I2cBus = I2C_BUS.init(Mutex::new(i2c_bus_direct));
+
+    // ===== TEMPORÄR: Kompensations-Test =====
+    {
+        let mut test_sensor = Bme280::new(i2c_bus, 0x76_u8).await;
+        test_sensor.init().await;
+        test_sensor.test_compensation().await;
+    }   // test_sensor wird hier gedroppt
+    // =========================================
+
     // ---- Sensor-Task ----
     spawner.spawn(run_sensor(i2c_bus, 0x76_u8, SENSOR_CHANNEL.sender()).unwrap());
+
 
     // --- LEDs ---
     let led_red    = Output::new(p.PIN_10, Level::Low);

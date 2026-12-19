@@ -2,6 +2,7 @@
 //! This module provides an interface to the BME280 sensor over I2C.
 
 use crate::I2cBus;
+use crate::info;
 
 const REG_CHIP_ID: u8 = 0xD0; //. Adress of the Chip-ID-Register for the BME280
 const CHIP_ID_BME280: u8 = 0x60; //. Expected value of the Chip-ID-Register for the BME280
@@ -245,4 +246,59 @@ impl Bme280 {
     pub fn get_pressure(&self)    -> f64 { self.p as f64 / 100.0 }  // hPa
     pub fn get_humidity(&self)    -> f64 { self.c as f64 / 100.0 }  // %
 
+}
+
+
+impl Bme280 {
+    /// Testet die drei Kompensationsfunktionen gegen Tabelle 2 + Tabelle 3.
+    /// Stellt danach über init() die echten Sensorkoeffizienten wieder her.
+    pub async fn test_compensation(&mut self) {
+        // ---- Tabelle 2: temporäre Koeffizienten ----
+        self.dig_t1 = 28679;  self.dig_t2 = 26604;  self.dig_t3 = 50;
+        self.dig_p1 = 36428;  self.dig_p2 = -10625; self.dig_p3 = 3024;
+        self.dig_p4 = 4704;   self.dig_p5 = -85;    self.dig_p6 = -7;
+        self.dig_p7 = 11700;  self.dig_p8 = -11800; self.dig_p9 = 5000;
+        self.dig_h1 = 75;     self.dig_h2 = 363;    self.dig_h3 = 0;
+        self.dig_h4 = 317;    self.dig_h5 = 50;     self.dig_h6 = 30;
+
+        // ---- Tabelle 3: (adc_t, adc_p, adc_h, t_fine_soll, t_soll, p_q248_soll, h_q2210_soll) ----
+        let cases: [(i32, i32, i32, i32, i32, i64, i32); 5] = [
+            (500000, 390000, 28000,  66799, 1305, 25104148, 43448),
+            (500000, 370000, 29000,  66799, 1305, 25971653, 49021),
+            (520000, 370000, 29000,  99281, 1939, 26245535, 49177),
+            (540000, 370000, 29000, 131765, 2574, 26520729, 49306),
+            (540000, 350000, 30000, 131765, 2574, 27407369, 55032),
+        ];
+
+        for (i, &(adc_t, adc_p, adc_h, tf_soll, t_soll, p_soll, h_soll)) in cases.iter().enumerate() {
+            let t     = self.compensate_t(adc_t);
+            let tf    = self.t_fine;
+            let p     = self.compensate_p(adc_p);
+            let h     = self.compensate_h(adc_h);
+
+            // Umrechnung wie in Aufgabe 6
+            let p_pa  = p >> 8;
+            let h_001 = (((h as i64) * 25) + 128) >> 8;
+
+            info!(
+                "Case {}: t_fine={} T={} ({}°C) P_Q248={} ({} Pa, {}.{} hPa) H_Q2210={} ({} -> {}.{} %)",
+                i + 1,
+                tf, t, t as f64 / 100.0,
+                p, p_pa, p_pa / 100, (p_pa % 100) / 10,
+                h, h_001, h_001 / 100, (h_001 % 100) / 10
+            );
+
+            // Automatische Prüfung gegen Tabelle 3
+            assert_eq!(tf, tf_soll, "Case {}: t_fine falsch", i + 1);
+            assert_eq!(t,  t_soll,  "Case {}: Temperatur falsch", i + 1);
+            assert_eq!(p,  p_soll,  "Case {}: Luftdruck falsch", i + 1);
+            assert_eq!(h,  h_soll,  "Case {}: Luftfeuchtigkeit falsch", i + 1);
+        }
+
+        info!("Alle 5 Kompensations-Testfälle erfolgreich!");
+
+        // ---- Echte Sensorkoeffizienten wiederherstellen ----
+        self.init().await;
+        info!("Echte Kalibrierdaten neu geladen");
+    }
 }
