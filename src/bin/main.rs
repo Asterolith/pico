@@ -51,6 +51,9 @@ async fn run_sensor(
     let mut sensor = Bme280::new(i2c, address).await;
     sensor.init().await;
     info!("BME280 bereit");
+    info!("cal T1={} T2={} T3={}", sensor.cal.dig_t1, sensor.cal.dig_t2, sensor.cal.dig_t3);
+    info!("cal P1={} P2={} P3={}", sensor.cal.dig_p1, sensor.cal.dig_p2, sensor.cal.dig_p3);
+    info!("cal H1={} H2={} H3={}", sensor.cal.dig_h1, sensor.cal.dig_h2, sensor.cal.dig_h3);
 
     loop {
         sensor.read_all().await;
@@ -72,10 +75,13 @@ async fn run_sensor(
 async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
 
+    let mut i2c_config = i2c::Config::default();
+    i2c_config.frequency = 50_000;   // 100 kHz (Standard) 50k slower
+
     // --- I2C + BME280 ---
     let i2c_bus_direct = i2c::I2c::new_async(
         p.I2C0, p.PIN_5, p.PIN_4,
-        Irqs, i2c::Config::default(),
+        Irqs, i2c_config,
         );
 
     // let i2c_bus = I2C_BUS.init(Mutex::new(i2c_bus_direct));
@@ -87,11 +93,7 @@ async fn main(spawner: Spawner) {
     let i2c_bus: &'static I2cBus = I2C_BUS.init(Mutex::new(i2c_bus_direct));
 
     // ===== TEMPORÄR: Kompensations-Test =====
-    {
-        let mut test_sensor = Bme280::new(i2c_bus, 0x76_u8).await;
-        test_sensor.init().await;
-        test_sensor.test_compensation().await;
-    }   // test_sensor wird hier gedroppt
+    pico::test_compensation::run();
     // =========================================
 
     // ---- Sensor-Task ----
