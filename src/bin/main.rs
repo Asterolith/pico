@@ -21,6 +21,8 @@ use pico::I2cBus;
 use pico::bme280::Bme280;
 use pico::light::{Button, BUTTON_CHANNEL, run_button, run_light};
 
+const MEASUREMENT_TIME_S: u64 = 5;
+
 bind_interrupts!(struct Irqs {
     I2C0_IRQ        => i2c::InterruptHandler<I2C0>;
     // IO_IRQ_BANK0 => gpio::InterruptHandler<peripherals::PIN_20>,
@@ -51,19 +53,34 @@ async fn run_sensor(
     let mut sensor = Bme280::new(i2c, address).await;
     sensor.init().await;
     info!("BME280 bereit");
-    info!("cal T1={} T2={} T3={}", sensor.cal.dig_t1, sensor.cal.dig_t2, sensor.cal.dig_t3);
-    info!("cal P1={} P2={} P3={}", sensor.cal.dig_p1, sensor.cal.dig_p2, sensor.cal.dig_p3);
-    info!("cal H1={} H2={} H3={}", sensor.cal.dig_h1, sensor.cal.dig_h2, sensor.cal.dig_h3);
+    // info!("cal T1={} T2={} T3={}", sensor.cal.dig_t1, sensor.cal.dig_t2, sensor.cal.dig_t3);
+    // info!("cal P1={} P2={} P3={}", sensor.cal.dig_p1, sensor.cal.dig_p2, sensor.cal.dig_p3);
+    // info!("cal H1={} H2={} H3={}", sensor.cal.dig_h1, sensor.cal.dig_h2, sensor.cal.dig_h3);
 
+    let mut consecutive_invalid: u32 = 0;
     loop {
-        sensor.read_all().await;
-        let msg = Message { 
-            t: sensor.get_temperature(),
-            p: sensor.get_pressure(),
-            h: sensor.get_humidity(),
-        };
-        channel.send(msg).await;
-        Timer::after_secs(1).await;
+        let valid = sensor.read_all().await;
+
+        if valid {
+            consecutive_invalid = 0;
+            // if !was_valid { info!("Sensor: wieder funktioniert");
+            // }
+            let msg = Message { 
+                t: sensor.get_temperature(),
+                p: sensor.get_pressure(),
+                h: sensor.get_humidity(),
+            };
+            channel.send(msg).await;
+        } else {
+            consecutive_invalid += 1;
+            if consecutive_invalid == 1{
+                info!("Sensor: ungültige Messung - Werte werden verworfen");
+            }
+            if consecutive_invalid == 120 {
+                info!("Sensor: 120s ungültig - möglicher Defekt");
+            }
+        }
+        Timer::after_secs(MEASUREMENT_TIME_S).await;
     }
 }
 

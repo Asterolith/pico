@@ -70,3 +70,6 @@ name = "main"
 test = false
 doctest = false
 bench = false
+
+[profile.release]
+debug = 2
