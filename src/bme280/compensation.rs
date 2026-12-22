@@ -23,8 +23,8 @@ pub fn compensate_t(adc_t: i32, cal: &CalibrationData) -> (i32, i32) {
 pub fn compensate_p(adc_p: i32, t_fine: i32, cal: &CalibrationData) -> i64 {
     let mut var1 = (t_fine as i64) - 128_000;
     let mut var2 = var1 * var1 * (cal.dig_p6 as i64);
-    var2 = var2 + ((var1 * (cal.dig_p5 as i64)) << 17);
-    var2 = var2 + ((cal.dig_p4 as i64) << 35);
+    var2 += (var1 * (cal.dig_p5 as i64)) << 17;
+    var2 += (cal.dig_p4 as i64) << 35;
 
     var1 = ((var1 * var1 * (cal.dig_p3 as i64)) >> 8)
         + ((var1 * (cal.dig_p2 as i64)) << 12);

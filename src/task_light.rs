@@ -1,6 +1,5 @@
 //! src/light.rs
 //! Button-Entprellung, Channel und Lauflicht-Tasks.
-//! 
 
 use embassy_executor::task;
 use embassy_futures::select::{select,Either};

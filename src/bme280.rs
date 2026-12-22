@@ -2,6 +2,7 @@
 //! BME280 sensor driver over I²C.
 
 use crate::I2cBus;
+use defmt;
 use embassy_rp::i2c;
 use embassy_rp::peripherals::I2C0;
 
@@ -11,6 +12,19 @@ mod consts;
 
 use calibration::CalibrationData;
 use consts::*;
+
+
+#[derive(Clone, Copy, defmt::Format)]
+pub enum Field {
+    Temperature, Pressure, Humidity
+}
+
+#[derive(Clone, Copy, defmt::Format)]
+pub enum RejectReason {
+    // temp_raw == -0x80000, pres_raw == 0x80000,  hum_raw == 0x8000
+    SkipMarker {field: Field, raw: i32 },
+    OutOfRange {field: Field, raw: i32, min: i32, max: i32 },
+}
 
 pub struct Bme280 {
     i2c: &'static I2cBus,
@@ -78,31 +92,67 @@ impl Bme280 {
         }
     }
 
-    //.Rejects the datasheet 'skipped measurement' markers and out-of-range values
-    fn is_raw_plausible(temp_raw: i32, press_raw: i32, hum_raw: i32) -> bool {
+    //.`Ok(())` = plausibel, `Err(reason)` = discard
+    fn check_raw(temp_raw: i32, press_raw: i32, hum_raw: i32) -> Result<(), RejectReason> {
+        use Field::{Temperature, Pressure, Humidity};
         //_Datasheet skip markers (20-bit / 16-bit two's complement)
         const TEMP_SKIP:  i32 = -0x80000;   // -524288
         const PRESS_SKIP: i32 =  0x80000;   // +524288
         const HUM_SKIP:   i32 =  0x8000;    // +32768
-
-        if temp_raw == TEMP_SKIP || press_raw == PRESS_SKIP || hum_raw == HUM_SKIP {
-            return false;
+        const TEMP_MIN:  i32 = 200_000;  const TEMP_MAX:  i32 = 800_000;
+        const PRESS_MIN: i32 = 100_000;  const PRESS_MAX: i32 = 700_000;
+        const HUM_MIN:   i32 =   1_000;  const HUM_MAX:   i32 =  65_000;
+        
+        if temp_raw == TEMP_SKIP { 
+            return Err(RejectReason::SkipMarker { 
+                field: Temperature, raw: temp_raw,
+            }); 
+        }
+        if press_raw == PRESS_SKIP { 
+            return Err(RejectReason::SkipMarker { 
+                field: Pressure, raw: press_raw,
+            }); 
+        }
+        if hum_raw == HUM_SKIP { 
+            return Err(RejectReason::SkipMarker { 
+                field: Humidity, raw: hum_raw, 
+            }); 
         }
 
-        // Conservative range checks (operating range with generous margin)
+        //_range checks (operating range with generous tolerance)
         // T: -40 °C .. +85 °C  →  adc_t typically 400_000 .. 700_000
-        if !(200_000..=800_000).contains(&temp_raw)  { return false; }
+        if !(TEMP_MIN..=TEMP_MAX).contains(&temp_raw)  { 
+            return Err(RejectReason::OutOfRange { 
+                field: Temperature, 
+                raw: temp_raw, 
+                min: TEMP_MIN, 
+                max: TEMP_MAX, 
+            });
+        }
         // P: 300 .. 1100 hPa    →  adc_p typically 300_000 .. 550_000
-        if !(100_000..=700_000).contains(&press_raw) { return false; }
+        if !(PRESS_MIN..=PRESS_MAX).contains(&press_raw) { 
+            return Err(RejectReason::OutOfRange { 
+                field: Pressure, 
+                raw: press_raw, 
+                min: PRESS_MIN, 
+                max: PRESS_MAX, 
+            });
+        }
         // H: 0 .. 100 %RH       →  adc_h typically 5_000 .. 55_000
-        if !(1_000..=65_000).contains(&hum_raw)      { return false; }
-
-        true
+        if !(HUM_MIN..=HUM_MAX).contains(&hum_raw)      {
+            return Err(RejectReason::OutOfRange { 
+                field: Humidity, 
+                raw: hum_raw, 
+                min: HUM_MIN, 
+                max: HUM_MAX,
+            });
+        }
+        Ok(())
     }
 
     //.Read all 3 raw measurements (raw temp, pressure and humidity)
     //.returns true if the reading was valid, false if rejected (last value kept)
-    pub async fn read_all(&mut self) -> bool {
+    pub async fn read_all(&mut self) -> Result<(), RejectReason> {
         let mut buf = [0_u8; 8];
         {   //.Burst read
             let mut i2c = self.i2c.lock().await;
@@ -128,9 +178,7 @@ impl Bme280 {
         let hum_raw= ((buf[6] as i32) << 8) | (buf[7] as i32);
 
         //_Plausibility check
-        if !Self::is_raw_plausible(temp_raw, press_raw, hum_raw) {
-            return false;
-        }
+        Self::check_raw(temp_raw, press_raw, hum_raw)?;
 
         //_Compensation, order must be followed: T → P → H
         let (t_fine, t) = compensation::compensate_t(temp_raw, &self.cal);
@@ -140,7 +188,7 @@ impl Bme280 {
         let h_q22_10: i64 = compensation::compensate_h(hum_raw, t_fine, &self.cal) as i64;
         self.c = (((h_q22_10 * 25) + 128) >> 8) as u32;         //_Q22.10 → 0,01 %
 
-        true
+        Ok(())
     }
 
     // ---- task 6: Getter ----

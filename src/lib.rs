@@ -7,7 +7,8 @@ use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::Mutex;
 
 pub mod bme280;
-pub mod light;
+pub mod task_light;
+pub mod task_sensor;
 pub mod test_compensation;
 
 //. shared I²C bus type (async, thread-mode mutex).
